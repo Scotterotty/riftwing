@@ -1,0 +1,13 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+*.apk
+*.aab
+# signing keys never belong in the repository
+*.jks
+*.keystore
+*.p12
+# the one exception: the app's signing key, which is locked with a password kept in the repository's secrets
+!signing/riftwing.p12

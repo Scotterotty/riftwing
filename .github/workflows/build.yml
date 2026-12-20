@@ -1,0 +1,62 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write   # to attach the APK to a release
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      HAS_SIGNING_KEY: ${{ secrets.RIFTWING_KEYSTORE_PASSWORD != '' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check the game files
+        run: node tools/check-assets.js
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      # signing/riftwing.p12 is locked; its password is the RIFTWING_KEYSTORE_PASSWORD secret.
+      # Without that secret the build still works, as a separate "Riftwing preview" app with a temporary key.
+      - name: Use the repository's signing key
+        if: env.HAS_SIGNING_KEY == 'true'
+        run: |
+          echo "RIFTWING_KEYSTORE=$GITHUB_WORKSPACE/signing/riftwing.p12" >> "$GITHUB_ENV"
+          echo "APK_NAME=Riftwing.apk" >> "$GITHUB_ENV"
+          echo "SIGNED_WITH=Signed with the repository's signing key, so it installs over earlier Riftwing builds." >> "$GITHUB_ENV"
+
+      - name: Build the APK
+        env:
+          RIFTWING_KEYSTORE_PASSWORD: ${{ secrets.RIFTWING_KEYSTORE_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk "${APK_NAME:-Riftwing-preview.apk}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Riftwing-apk
+          path: Riftwing*.apk
+
+      - name: Publish a release with the APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "build-${{ github.run_number }}" "${APK_NAME:-Riftwing-preview.apk}" \
+            --title "Riftwing build ${{ github.run_number }}" \
+            --notes "Download the APK on your Android phone and open it to install. ${SIGNED_WITH:-Preview build: the signing password secret was missing, so this installs as a separate app called Riftwing preview and cannot update Riftwing itself.}" \
+            --target "$GITHUB_SHA"

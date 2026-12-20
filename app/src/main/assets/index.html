@@ -1,0 +1,1012 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Riftwing</title>
+<meta name="claude:search" content="Riftwing is a 3D on-rails flying game for phones, in the spirit of classic rail shooters such as Star Fox but built around dodging. You steer a low-poly ship down a neon canyon with two virtual joysticks or by tilting the phone, slipping past pillars, beams, gates, spinners and narrow slots, with a small auto-blaster for mines. Endless obstacle-avoidance arcade game with sectors, shields, combo scoring and synth sound.">
+<link href="fonts.css" rel="stylesheet">
+<style>
+/* Riftwing: dark neon canyon; amber = UI accent, magenta = "roll here", cyan = ship/blaster */
+:root{--bg:#0b0718;--ink:#f3eefc;--dim:#b3a8cf;--amber:#ffc857;--mag:#ff2bd6;--cyan:#6ff3ff;--red:#ff4d5e;--panel:rgba(14,9,30,.84);--line:rgba(255,255,255,.16)}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--ink);font-family:"Chakra Petch",system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-user-select:none;user-select:none;touch-action:none;overscroll-behavior:none}
+button{font:inherit;color:inherit;cursor:pointer}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+#sky{position:fixed;inset:0;background:linear-gradient(#150a33 0%,#3b1f5e 46%,#3b1f5e 100%)}
+#gl{position:fixed;inset:0;width:100%;height:100%;display:block}
+#flash{position:fixed;inset:0;background:var(--red);opacity:0;pointer-events:none}
+</style>
+<div id="sky"></div>
+<canvas id="gl"></canvas>
+<div id="flash"></div>
+
+<style>
+#hud{position:fixed;inset:0;pointer-events:none;z-index:3;text-shadow:0 2px 8px rgba(0,0,0,.6)}
+#hud .tl{position:absolute;left:14px;top:12px}
+#score{font-size:34px;font-weight:700;line-height:1;font-variant-numeric:tabular-nums}
+#mult{margin-top:4px;font-size:15px;font-weight:600;color:var(--amber);letter-spacing:.04em}
+#hud .tr{position:absolute;right:12px;top:12px;display:flex;flex-direction:column;align-items:flex-end;gap:8px}
+#pips{display:flex;gap:5px}
+#pips i{width:22px;height:9px;border-radius:3px;border:1.5px solid var(--cyan);transform:skewX(-18deg)}
+#pips i.on{background:var(--cyan);box-shadow:0 0 10px var(--cyan)}
+.hbtns{display:flex;gap:8px;pointer-events:auto}
+.hb{min-width:44px;height:44px;padding:0 10px;border-radius:10px;border:1.5px solid var(--line);background:rgba(10,6,24,.55);font-size:13px;font-weight:700;letter-spacing:.06em}
+.hb.on{border-color:var(--amber);color:var(--amber)}
+#banner{position:absolute;left:0;right:0;top:20%;text-align:center;font-size:clamp(12px,3.9vw,20px);font-weight:700;letter-spacing:.16em;opacity:0;white-space:nowrap}
+#banner.show{animation:ban 2.6s ease-out}
+@keyframes ban{0%{opacity:0;transform:scale(1.25)}15%{opacity:1;transform:none}80%{opacity:1}100%{opacity:0}}
+#toast{position:absolute;left:0;right:0;top:33%;text-align:center;font-size:17px;font-weight:700;letter-spacing:.08em;color:var(--amber);opacity:0;padding:0 16px}
+#toast.show{animation:tst 1.5s ease-out}
+#toast.hint{color:var(--mag);font-size:18px}
+#toast.hint.show{animation-duration:3.4s}
+@keyframes tst{0%{opacity:0;transform:translateY(10px) scale(.9)}12%{opacity:1;transform:none}75%{opacity:1}100%{opacity:0;transform:translateY(-12px)}}
+#gauges{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);display:flex;align-items:center;gap:8px;font-size:11px;font-weight:600;letter-spacing:.12em;color:var(--dim)}
+#brakeBar{display:block;width:74px;height:6px;border-radius:3px;background:rgba(255,255,255,.14);overflow:hidden}
+#brakeBar b{display:block;height:100%;width:100%;background:var(--amber)}
+#spd{color:var(--ink);min-width:58px;font-variant-numeric:tabular-nums}
+</style>
+<div id="hud" hidden>
+  <div class="tl"><div id="score">0</div><div id="mult">COMBO ×1.0</div></div>
+  <div class="tr">
+    <div id="pips" aria-label="Shields"></div>
+    <div class="hbtns">
+      <button class="hb" id="bTilt" hidden>TILT</button>
+      <button class="hb" id="bPause" aria-label="Pause">❙❙</button>
+    </div>
+  </div>
+  <div id="banner"></div>
+  <div id="toast"></div>
+  <div id="gauges"><span>BRAKE</span><i id="brakeBar"><b></b></i><span id="spd">0 m/s</span></div>
+</div>
+
+<style>
+#touch{position:fixed;inset:0;z-index:2;touch-action:none}
+.stick{position:fixed;z-index:2;width:124px;height:124px;margin:-62px 0 0 -62px;border-radius:50%;border:2px solid rgba(255,255,255,.24);background:radial-gradient(circle,rgba(255,255,255,.07),rgba(255,255,255,.02));pointer-events:none;opacity:.5;display:none;transition:opacity .15s}
+body.play.touch .stick{display:block}
+.stick.live{opacity:.95}
+.stick i{position:absolute;left:50%;top:50%;width:54px;height:54px;margin:-27px;border-radius:50%;background:rgba(255,255,255,.26);border:2px solid rgba(255,255,255,.65)}
+.stick em{position:absolute;font-style:normal;font-size:10px;font-weight:700;letter-spacing:.1em;color:rgba(255,255,255,.75);white-space:nowrap}
+.stick .u{left:50%;top:-17px;transform:translateX(-50%)}
+.stick .d{left:50%;bottom:-17px;transform:translateX(-50%)}
+.stick .l{right:calc(100% + 5px);top:50%;transform:translateY(-50%)}
+.stick .r{left:calc(100% + 5px);top:50%;transform:translateY(-50%)}
+#sR .l,#sR .r{color:var(--mag)}
+#bRoll{position:fixed;z-index:2;width:124px;height:124px;margin:-62px 0 0 -62px;border-radius:50%;border:2px solid var(--mag);background:radial-gradient(circle,rgba(255,43,214,.24),rgba(255,43,214,.06));pointer-events:none;opacity:.65;display:none;align-items:center;justify-content:center;font-size:17px;font-weight:700;letter-spacing:.14em;color:#fff;transition:opacity .1s,transform .1s}
+#bRoll.live{opacity:1;transform:scale(.92);background:radial-gradient(circle,rgba(255,43,214,.65),rgba(255,43,214,.22))}
+body.play.touch.tilt #bRoll{display:flex}
+body.play.touch.tilt #sL{display:none}
+</style>
+<div id="touch"></div>
+<div class="stick" id="sL"><i></i><em class="u">STEER</em></div>
+<div id="bRoll">ROLL</div>
+<div class="stick" id="sR"><i></i><em class="u">BOOST</em><em class="d">BRAKE</em><em class="l">ROLL</em><em class="r">ROLL</em></div>
+
+<style>
+.ov{position:fixed;inset:0;z-index:5;display:flex;align-items:center;justify-content:center;padding:14px;background:radial-gradient(ellipse at center,rgba(8,4,20,.35),rgba(8,4,20,.78));overflow:auto}
+.card{width:min(430px,100%);background:var(--panel);border:1.5px solid var(--line);border-radius:18px;padding:20px 18px 16px;text-align:center;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+.kick{margin:0;font-size:11px;font-weight:600;letter-spacing:.32em;color:var(--amber)}
+.card h1{margin:4px 0 2px;font-size:46px;font-weight:700;letter-spacing:.1em;line-height:1;background:linear-gradient(#fff 20%,var(--cyan) 55%,var(--mag));-webkit-background-clip:text;background-clip:text;color:transparent}
+.card h2{margin:0 0 6px;font-size:26px;letter-spacing:.14em}
+.lede{margin:6px 0 12px;font-size:14px;color:var(--dim)}
+.how{display:grid;gap:7px;text-align:left;margin:0 0 10px}
+.how div{display:grid;grid-template-columns:92px 1fr;gap:8px;align-items:baseline;font-size:13px;line-height:1.3}
+.how b{font-weight:700;letter-spacing:.04em}
+.how span{color:var(--dim)}
+.legend{list-style:none;margin:0 0 14px;padding:10px 0 0;border-top:1px solid var(--line);display:grid;grid-template-columns:1fr 1fr;gap:6px 10px;text-align:left;font-size:12px;color:var(--dim)}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+.go{width:100%;height:54px;border:0;border-radius:12px;background:linear-gradient(90deg,var(--amber),#ff8a3d);color:#1b0f08;font-size:19px;font-weight:700;letter-spacing:.22em}
+.go:active{transform:scale(.98)}
+.sub{width:100%;height:46px;margin-top:8px;border-radius:12px;border:1.5px solid var(--line);background:rgba(255,255,255,.05);font-size:14px;font-weight:600;letter-spacing:.1em}
+.sub.on{border-color:var(--amber);color:var(--amber)}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.best{margin:10px 0 0;font-size:13px;color:var(--dim)}
+.best b{color:var(--ink);font-variant-numeric:tabular-nums}
+.keys{margin:8px 0 0;font-size:11px;color:var(--dim)}
+.stats{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin:10px 0 14px}
+.stats div{padding:8px 4px;border:1px solid var(--line);border-radius:10px;font-size:11px;letter-spacing:.08em;color:var(--dim)}
+.stats b{display:block;font-size:19px;color:var(--ink);font-variant-numeric:tabular-nums}
+#finalScore{margin-top:8px;font-size:52px;font-weight:700;line-height:1;font-variant-numeric:tabular-nums}
+#newBest{margin:4px 0 0;font-size:13px;font-weight:700;letter-spacing:.2em;color:var(--amber)}
+#title claude-share{position:absolute;right:12px;top:12px}
+@media (max-height:620px){.card{padding:14px 16px 12px}.card h1{font-size:36px}.legend{display:none}.lede{margin:4px 0 8px}}
+</style>
+<section class="ov" id="title">
+  <div class="card">
+    <p class="kick">ON-RAILS CANYON RUN</p>
+    <h1>RIFTWING</h1>
+    <p class="lede">Nothing to hunt. Everything to dodge.</p>
+    <div class="how">
+      <div><b>Left stick</b><span>Steer up, down and sideways</span></div>
+      <div><b>Right stick</b><span>Up to boost, down to brake, sideways to roll onto a wingtip</span></div>
+      <div><b>Tilt</b><span id="tiltNote">Looking for motion sensors…</span></div>
+    </div>
+    <ul class="legend">
+      <li><i style="background:#ff8a3d"></i>Walls and beams: go around</li>
+      <li><i style="background:var(--mag)"></i>Magenta slot: roll to fit</li>
+      <li><i style="background:#ffe066"></i>Gold rings: bonus and combo</li>
+      <li><i style="background:var(--red)"></i>Mines: line up, blaster fires itself</li>
+    </ul>
+    <button class="go" id="bStart">LAUNCH</button>
+    <p class="best">Best run <b id="bestT">0</b></p>
+    <p class="keys" id="keysNote" hidden>Keyboard: arrows or WASD steer · Q / E roll · Shift boost · Space brake · P pause</p>
+    <p class="keys" id="errNote" hidden></p>
+  </div>
+</section>
+
+<section class="ov" id="pause" hidden>
+  <div class="card">
+    <h2>PAUSED</h2>
+    <button class="go" id="bResume">RESUME</button>
+    <div class="row2">
+      <button class="sub" id="pTilt" hidden>TILT OFF</button>
+      <button class="sub" id="pCal" hidden>RECENTER TILT</button>
+    </div>
+    <div class="row2">
+      <button class="sub" id="pInv">INVERT Y OFF</button>
+      <button class="sub" id="pSnd">SOUND ON</button>
+    </div>
+    <button class="sub" id="pQuit">QUIT TO TITLE</button>
+    <p class="keys" id="pTiltNote"></p>
+  </div>
+</section>
+
+<section class="ov" id="over" hidden>
+  <div class="card">
+    <p class="kick" id="overKick">SHIP LOST</p>
+    <div id="finalScore">0</div>
+    <p id="newBest" hidden>NEW BEST</p>
+    <div class="stats">
+      <div><b id="stDist">0</b>METRES</div>
+      <div><b id="stNear">0</b>CLOSE CALLS</div>
+      <div><b id="stRing">0</b>RINGS</div>
+    </div>
+    <button class="go" id="bRetry">FLY AGAIN</button>
+    <button class="sub" id="bHome">TITLE</button>
+  </div>
+</section>
+
+<script src="three.min.js"></script>
+<script>
+(() => {
+'use strict';
+const $ = id => document.getElementById(id);
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const rand = (a, b) => a + Math.random() * (b - a);
+const lerp = (a, b, t) => a + (b - a) * t;
+
+function fatal(msg) {
+  $('errNote').hidden = false; $('errNote').textContent = msg;
+  $('bStart').disabled = true; $('bStart').style.opacity = .4;
+}
+if (!window.THREE) { fatal('The 3D library did not load. Check your connection and reopen the page.'); return; }
+
+/* ---------------- saved settings ---------------- */
+const save = { best: 0, invertY: false, mute: false, tilt: false };
+try { Object.assign(save, JSON.parse(localStorage.getItem('riftwing.v1') || '{}')); } catch (e) {}
+function persist() { try { localStorage.setItem('riftwing.v1', JSON.stringify(save)); } catch (e) {} }
+
+/* ---------------- world constants ---------------- */
+const BX = 7.4, Y0 = 1.0, Y1 = 10.6;        // where the ship may fly
+const WX = 8.8, WY1 = 12.2;                 // how far obstacle walls reach
+const SPAN = 1.25, RAD = 0.28;              // ship half wingspan, hit thickness
+const SPAWN_Z = -340, KILL_Z = 16;
+const MAXVX = 15, MAXVY = 12;
+const SECLEN = 1700, MAXSH = 4;
+const SECTORS = [
+  { name: 'DUSK CANYON',  top: 0x150a33, fog: 0x3b1f5e, grid: 0xffc857, wall: 0x5a2d82, obst: 0xff8a3d, edge: 0xffd9a8 },
+  { name: 'GLACIER RUN',  top: 0x061a33, fog: 0x15456b, grid: 0x7fe9ff, wall: 0x1d5d8c, obst: 0x9fd8ff, edge: 0xffffff },
+  { name: 'EMBER WORKS',  top: 0x1a0505, fog: 0x4a1410, grid: 0xffb347, wall: 0x6b1d14, obst: 0xff5a36, edge: 0xffd0a0 },
+  { name: 'VERDANT DEEP', top: 0x03201c, fog: 0x0f4a40, grid: 0x7dffb0, wall: 0x14614f, obst: 0xd8ff5c, edge: 0xf4ffd0 },
+  { name: 'NULL GRID',    top: 0x02030a, fog: 0x0a0c1e, grid: 0xb28dff, wall: 0x1b1d3a, obst: 0xe8e8ff, edge: 0xffffff }
+];
+
+/* ---------------- renderer and scene ---------------- */
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({ canvas: $('gl'), antialias: true, alpha: true, powerPreference: 'high-performance' });
+} catch (e) { fatal('This device or view cannot start WebGL, which the game needs.'); return; }
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+const scene = new THREE.Scene();
+scene.fog = new THREE.Fog(SECTORS[0].fog, 110, 330);
+const camera = new THREE.PerspectiveCamera(60, 1, 0.3, 1400);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x7a6aa8, 1.0));
+const sunLight = new THREE.DirectionalLight(0xffffff, 0.75);
+sunLight.position.set(0.5, 1, 0.7); scene.add(sunLight);
+
+const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+const edgeGeo = new THREE.EdgesGeometry(boxGeo);
+
+// ground grid
+const groundTex = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const g = c.getContext('2d');
+  g.fillStyle = '#161616'; g.fillRect(0, 0, 128, 128);
+  g.strokeStyle = '#ffffff'; g.lineWidth = 5; g.strokeRect(0, 0, 128, 128);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(120, 180);
+  t.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  return t;
+})();
+const groundMat = new THREE.MeshBasicMaterial({ map: groundTex, color: SECTORS[0].grid });
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(600, 900), groundMat);
+ground.rotation.x = -Math.PI / 2; ground.position.z = -330; scene.add(ground);
+
+// canyon walls (scenery only) and distant mesas
+const wallMat = new THREE.MeshLambertMaterial({ color: SECTORS[0].wall });
+const farMat = new THREE.MeshLambertMaterial({ color: SECTORS[0].wall });
+const scenery = [];
+function dressWall(m) {
+  if (m.userData.far) {
+    const w = rand(18, 40), h = rand(22, 70);
+    m.scale.set(w, h, rand(18, 40)); m.position.x = m.userData.side * rand(42, 110); m.position.y = h / 2;
+  } else {
+    const w = rand(8, 18), h = rand(5, 26);
+    m.scale.set(w, h, 20); m.position.x = m.userData.side * (WX + 1.4 + w / 2 + rand(0, 3)); m.position.y = h / 2;
+  }
+}
+for (const side of [-1, 1]) {
+  for (let i = 0; i < 22; i++) {
+    const m = new THREE.Mesh(boxGeo, wallMat); m.userData = { side, far: false, loop: 440 };
+    dressWall(m); m.position.z = 20 - i * 20; scene.add(m); scenery.push(m);
+  }
+  for (let i = 0; i < 8; i++) {
+    const m = new THREE.Mesh(boxGeo, farMat); m.userData = { side, far: true, loop: 480 };
+    dressWall(m); m.position.z = 20 - i * 60; scene.add(m); scenery.push(m);
+  }
+}
+
+// sun and stars
+const sun = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 256;
+  const g = c.getContext('2d');
+  const gr = g.createLinearGradient(0, 30, 0, 226);
+  gr.addColorStop(0, '#fff3b0'); gr.addColorStop(.55, '#ff9a5a'); gr.addColorStop(1, '#ff3d9a');
+  g.fillStyle = gr; g.beginPath(); g.arc(128, 128, 98, 0, Math.PI * 2); g.fill();
+  g.globalCompositeOperation = 'destination-out';
+  for (let i = 0; i < 6; i++) g.fillRect(0, 138 + i * 15, 256, 3 + i * 1.6);
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), fog: false, transparent: true, depthWrite: false }));
+  s.scale.set(300, 300, 1); s.position.set(0, 78, -1000); scene.add(s); return s;
+})();
+(() => {
+  const n = 260, p = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    const a = rand(0, Math.PI * 2), e = rand(0.09, 0.9), r = 1100;
+    p[i * 3] = Math.cos(a) * Math.cos(e) * r; p[i * 3 + 1] = Math.sin(e) * r; p[i * 3 + 2] = -Math.abs(Math.sin(a) * Math.cos(e) * r) - 60;
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(p, 3));
+  scene.add(new THREE.Points(g, new THREE.PointsMaterial({ color: 0xffffff, size: 1.6, sizeAttenuation: false, fog: false, transparent: true, opacity: .75, depthWrite: false })));
+})();
+
+// speed streaks
+const STREAKS = 70;
+const streakPos = new Float32Array(STREAKS * 6), streakSeed = [];
+for (let i = 0; i < STREAKS; i++) streakSeed.push({ x: rand(-26, 26), y: rand(0.5, 20), z: rand(-300, 10) });
+const streakGeo = new THREE.BufferGeometry(); streakGeo.setAttribute('position', new THREE.BufferAttribute(streakPos, 3));
+const streakMat = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: .22, depthWrite: false });
+const streaks = new THREE.LineSegments(streakGeo, streakMat); streaks.frustumCulled = false; scene.add(streaks);
+
+/* ---------------- the ship (original low-poly dart) ---------------- */
+const rig = new THREE.Group(); scene.add(rig);
+const shipMesh = (() => {
+  const pos = [], col = [];
+  const C = h => new THREE.Color(h);
+  const tri = (a, b, c, color) => { pos.push(...a, ...b, ...c); for (let i = 0; i < 3; i++) col.push(color.r, color.g, color.b); };
+  const mx = p => [-p[0], p[1], p[2]];
+  const N = [0, 0, -1.9], T = [0, .34, .1], B = [0, -.2, .2], L = [-.42, 0, .35], R = [.42, 0, .35], E = [0, .06, 1.05];
+  const hullTop = C(0x2ec4b6), hullLow = C(0x12756d), hullAft = C(0x0c4f4a);
+  tri(N, T, L, hullTop); tri(N, R, T, hullTop); tri(N, L, B, hullLow); tri(N, B, R, hullLow);
+  tri(T, E, L, hullAft); tri(T, R, E, hullAft); tri(B, L, E, hullAft); tri(B, E, R, hullAft);
+  const wTop = C(0xeef4f5), wLow = C(0x8fa6ad), tip = C(0xff7a3d), glass = C(0xffc857);
+  const A = [.3, .02, -.5], Wt = [1.25, -.06, .75], Cc = [.3, .02, .85], D = [.3, -.14, .3];
+  const mid = (p, q, t) => [lerp(p[0], q[0], t), lerp(p[1], q[1], t) + .012, lerp(p[2], q[2], t)];
+  const F1 = [.55, 0, .3], F2 = [.55, 0, .88], F3 = [.72, .56, .98];
+  for (const f of [p => p, mx]) {
+    tri(f(A), f(Wt), f(Cc), wTop); tri(f(A), f(D), f(Wt), wLow); tri(f(D), f(Cc), f(Wt), wLow);
+    tri(f(mid(Wt, Wt, 0)), f(mid(Wt, A, .34)), f(mid(Wt, Cc, .34)), tip);
+    tri(f(F1), f(F2), f(F3), tip);
+  }
+  const c0 = [0, .3, -.55], c1 = [-.17, .22, .05], c2 = [.17, .22, .05], c3 = [0, .45, 0];
+  tri(c0, c3, c1, glass); tri(c0, c2, c3, glass); tri(c1, c3, c2, glass);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.computeVertexNormals();
+  const m = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+  m.scale.setScalar(1.22); rig.add(m); return m;
+})();
+const glowTex = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d');
+  const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(.3, 'rgba(140,240,255,.8)'); gr.addColorStop(1, 'rgba(60,160,255,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c);
+})();
+const engine = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, fog: false }));
+engine.position.set(0, .05, 1.15); shipMesh.add(engine);
+const shadow = new THREE.Mesh(new THREE.CircleGeometry(1.2, 14), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: .4, depthWrite: false }));
+shadow.rotation.x = -Math.PI / 2; shadow.position.y = .04; scene.add(shadow);
+const reticle = (() => {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute([-.8, -.8, 0, .8, -.8, 0, .8, .8, 0, -.8, .8, 0], 3));
+  const l = new THREE.LineLoop(g, new THREE.LineBasicMaterial({ color: 0x6ff3ff, transparent: true, opacity: .55, fog: false }));
+  l.position.z = -26; rig.add(l); return l;
+})();
+
+/* ---------------- particles ---------------- */
+const PN = 420;
+const pPos = new Float32Array(PN * 3), pCol = new Float32Array(PN * 3);
+const pVel = new Float32Array(PN * 3), pLife = new Float32Array(PN), pMax = new Float32Array(PN), pBase = new Float32Array(PN * 3);
+for (let i = 0; i < PN; i++) pPos[i * 3 + 1] = -999;
+const pGeo = new THREE.BufferGeometry();
+pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
+pGeo.setAttribute('color', new THREE.BufferAttribute(pCol, 3));
+const pMesh = new THREE.Points(pGeo, new THREE.PointsMaterial({ size: .42, map: glowTex, vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
+pMesh.frustumCulled = false; scene.add(pMesh);
+let pNext = 0;
+const tmpC = new THREE.Color();
+function puff(x, y, z, vx, vy, vz, life, hex) {
+  const i = pNext; pNext = (pNext + 1) % PN;
+  pPos[i * 3] = x; pPos[i * 3 + 1] = y; pPos[i * 3 + 2] = z;
+  pVel[i * 3] = vx; pVel[i * 3 + 1] = vy; pVel[i * 3 + 2] = vz;
+  pLife[i] = pMax[i] = life; tmpC.set(hex);
+  pBase[i * 3] = tmpC.r; pBase[i * 3 + 1] = tmpC.g; pBase[i * 3 + 2] = tmpC.b;
+}
+function burst(x, y, z, n, hex, power) {
+  for (let i = 0; i < n; i++) {
+    const a = rand(0, Math.PI * 2), e = rand(-1, 1), s = rand(.3, 1) * power;
+    puff(x, y, z, Math.cos(a) * Math.cos(e) * s, Math.sin(e) * s, Math.sin(a) * Math.cos(e) * s + 12, rand(.35, .9), hex);
+  }
+}
+function stepParticles(dt) {
+  for (let i = 0; i < PN; i++) {
+    if (pLife[i] <= 0) continue;
+    pLife[i] -= dt;
+    const j = i * 3;
+    if (pLife[i] <= 0) { pPos[j + 1] = -999; pCol[j] = pCol[j + 1] = pCol[j + 2] = 0; continue; }
+    pPos[j] += pVel[j] * dt; pPos[j + 1] += pVel[j + 1] * dt; pPos[j + 2] += pVel[j + 2] * dt;
+    const f = pLife[i] / pMax[i];
+    pCol[j] = pBase[j] * f; pCol[j + 1] = pBase[j + 1] * f; pCol[j + 2] = pBase[j + 2] * f;
+  }
+  pGeo.attributes.position.needsUpdate = true; pGeo.attributes.color.needsUpdate = true;
+}
+
+/* ---------------- obstacles ---------------- */
+const obstMat = new THREE.MeshLambertMaterial({ color: SECTORS[0].obst });
+const obstEdge = new THREE.LineBasicMaterial({ color: SECTORS[0].edge });
+const slotMat = new THREE.MeshLambertMaterial({ color: 0xff2bd6, emissive: 0x7a0a66 });
+const slotEdge = new THREE.LineBasicMaterial({ color: 0xffffff });
+const slotLip = new THREE.MeshBasicMaterial({ color: 0xffffff });
+const moveMat = new THREE.MeshLambertMaterial({ color: 0xfff1c9, emissive: 0x5a4a1a });
+const moveEdge = new THREE.LineBasicMaterial({ color: 0xffc857 });
+const mineMat = new THREE.MeshLambertMaterial({ color: 0xff4d5e, emissive: 0x7a0c18 });
+const mineGeo = new THREE.IcosahedronGeometry(1, 0);
+const ringGeo = new THREE.TorusGeometry(1.75, .13, 6, 22);
+const ringMat = new THREE.MeshBasicMaterial({ color: 0xffe066 });
+const boltGeo = new THREE.BoxGeometry(.14, .14, 3.2);
+const boltMat = new THREE.MeshBasicMaterial({ color: 0x9ff7ff, fog: false });
+
+const obstacles = [], mines = [], rings = [], bolts = [];
+
+function newObst(z, depth) {
+  const g = new THREE.Group(); g.position.z = z; scene.add(g);
+  const o = { z, hd: depth / 2, depth, g, boxes: [], px: 0, py: 0, rot: 0, spin: 0, slide: null, hit: false, near: false, passed: false };
+  obstacles.push(o); return o;
+}
+function addBox(o, cx, cy, hx, hy, mat, edge, solid) {
+  const m = new THREE.Mesh(boxGeo, mat);
+  m.scale.set(hx * 2, hy * 2, o.depth); m.position.set(cx, cy, 0);
+  if (edge) m.add(new THREE.LineSegments(edgeGeo, edge));
+  o.g.add(m);
+  if (solid !== false) o.boxes.push({ cx, cy, hx, hy });
+}
+function addRect(o, x0, x1, y0, y1, mat, edge) {
+  if (x1 - x0 < .08 || y1 - y0 < .08) return;
+  addBox(o, (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, (y1 - y0) / 2, mat, edge);
+}
+
+function mkPillars(o, S, n) {
+  const placed = [];
+  for (let t = 0; t < 50 && placed.length < n; t++) {
+    const w = rand(1.6, 3.4);
+    const x = t === 0 ? clamp(ship.x + rand(-1, 1), -WX + w / 2, WX - w / 2) : rand(-WX + w / 2, WX - w / 2);
+    if (Math.abs(x - S.x) < w / 2 + SPAN + 1.0) continue;
+    if (placed.some(p => Math.abs(p.x - x) < (p.w + w) / 2 + .5)) continue;
+    placed.push({ x, w });
+    addRect(o, x - w / 2, x + w / 2, 0, WY1 + rand(1, 5), obstMat, obstEdge);
+  }
+}
+function mkBeam(o, S) {
+  const th = rand(1.4, 2.6), clear = 1.5;
+  for (let t = 0; t < 30; t++) {
+    const y = t === 0 ? clamp(ship.y + rand(-.6, .6), 1.2, WY1 - 1.2) : rand(1.2, WY1 - 1.2);
+    if (Math.abs(y - S.y) < clear + th / 2) continue;
+    addRect(o, -WX, WX, y - th / 2, y + th / 2, obstMat, obstEdge); return;
+  }
+  addRect(o, -WX, WX, S.y + clear, WY1, obstMat, obstEdge);
+}
+function mkSlit(o, S, k) {
+  const h = Math.max(1.35, 1.9 - .08 * k);
+  addRect(o, -WX, WX, 0, S.y - h, obstMat, obstEdge);
+  addRect(o, -WX, WX, S.y + h, WY1, obstMat, obstEdge);
+}
+function mkWindow(o, S, k) {
+  const hw = Math.max(2.0, 3.2 - .2 * k), hh = Math.max(1.5, 2.2 - .12 * k);
+  const cx = clamp(S.x, -WX + hw + .6, WX - hw - .6), cy = clamp(S.y, hh + .7, WY1 - hh - .8);
+  S.x = cx; S.y = cy;
+  addRect(o, -WX, cx - hw, 0, WY1, obstMat, obstEdge);
+  addRect(o, cx + hw, WX, 0, WY1, obstMat, obstEdge);
+  addRect(o, cx - hw, cx + hw, cy + hh, WY1, obstMat, obstEdge);
+  addRect(o, cx - hw, cx + hw, 0, cy - hh, obstMat, obstEdge);
+}
+function mkSlot(o, S) {
+  const sw = .8, cx = clamp(S.x, -WX + 2.2, WX - 2.2);
+  S.x = cx;
+  addRect(o, -WX, cx - sw, 0, WY1 + 1.5, slotMat, slotEdge);
+  addRect(o, cx + sw, WX, 0, WY1 + 1.5, slotMat, slotEdge);
+  for (const s of [-1, 1]) addBox(o, cx + s * (sw + .09), (WY1 + 1.5) / 2, .09, (WY1 + 1.5) / 2, slotLip, null, false);
+  o.slot = true;
+}
+function mkSpinner(o, k) {
+  o.px = rand(-2.5, 2.5); o.py = 5.8; o.rot = rand(0, Math.PI);
+  const cross = k >= 2 && Math.random() < .4;
+  o.spin = (Math.random() < .5 ? -1 : 1) * Math.min(1.7, .75 + .13 * k) * (cross ? .55 : 1);
+  addBox(o, 0, 0, 13, .5, moveMat, moveEdge);
+  if (cross) addBox(o, 0, 0, .5, 13, moveMat, moveEdge);
+  addBox(o, 0, 0, .95, .95, moveMat, moveEdge);
+  o.g.position.set(o.px, o.py, o.z); o.g.rotation.z = o.rot;
+}
+function mkSlider(o, k) {
+  o.f = Math.min(1.8, .9 + .1 * k); o.ph = rand(0, Math.PI * 2);
+  if (Math.random() < .55) {
+    o.slide = 'x'; o.amp = WX - 3.3;
+    addBox(o, 0, (WY1 + 2) / 2, 3.3, (WY1 + 2) / 2, moveMat, moveEdge);
+  } else {
+    o.slide = 'y'; o.amp = 3.1; o.py0 = 5.8; o.py = 5.8;
+    addBox(o, 0, 0, WX, 1.6, moveMat, moveEdge);
+  }
+}
+function mkMines(z, S, k) {
+  const n = 3 + Math.min(4, k);
+  for (let i = 0, t = 0; i < n && t < 60; t++) {
+    const x = rand(-BX, BX), y = rand(Y0 + .4, Y1 - .2);
+    if (Math.hypot(x - S.x, y - S.y) < 2.6) continue;
+    const m = new THREE.Mesh(mineGeo, mineMat); m.scale.setScalar(.95);
+    const mz = z - rand(0, 14); m.position.set(x, y, mz); scene.add(m);
+    mines.push({ x, y, y0: y, z: mz, r: .95, alive: true, mesh: m, ph: rand(0, 6), passed: false });
+    i++;
+  }
+}
+function addRing(z, x, y) {
+  const m = new THREE.Mesh(ringGeo, ringMat); m.position.set(x, y, z); scene.add(m);
+  rings.push({ x, y, z, mesh: m });
+}
+
+const INTRO = ['pillars', 'beam', 'window', 'pillars', 'slot', 'beam', 'slider'];
+function pickType(k) {
+  if (G.spawnCount < INTRO.length) return INTRO[G.spawnCount];
+  const w = [['pillars', 3], ['beam', 3], ['window', 2.5], ['slot', 1.5 + .2 * k], ['slit', 1 + .3 * k],
+             ['spinner', k >= 1 ? 1.6 : .5], ['slider', 1.2], ['mines', 1.2], ['combo', k >= 2 ? 1.6 : 0]];
+  let sum = 0; for (const e of w) sum += e[1];
+  let r = Math.random() * sum;
+  for (const e of w) { r -= e[1]; if (r <= 0) return e[0] === G.lastType && Math.random() < .6 ? 'pillars' : e[0]; }
+  return 'pillars';
+}
+function baseSpeed() { const k = Math.floor(G.dist / SECLEN); return Math.min(46 + 6 * k + 4 * ((G.dist % SECLEN) / SECLEN), 110); }
+function spacing() { return Math.max(40, 64 - 4 * Math.max(0, G.sector), baseSpeed() * .66); }
+function spawn(z) {
+  const k = Math.max(0, G.sector), sp = spacing(), T = sp / (baseSpeed() * 1.25);
+  const prev = { x: G.safe.x, y: G.safe.y };
+  const S = { x: clamp(prev.x + rand(-1, 1) * MAXVX * T * .62, -BX + .8, BX - .8),
+              y: clamp(prev.y + rand(-1, 1) * MAXVY * T * .62, Y0 + .6, Y1 - .6) };
+  const type = pickType(k); G.lastType = type; G.spawnCount++;
+  let timed = false;
+  if (type === 'pillars') mkPillars(newObst(z, 2.6), S, 1 + Math.min(3, Math.floor(rand(0, 2 + k * .6))));
+  else if (type === 'beam') mkBeam(newObst(z, 2), S);
+  else if (type === 'slit') mkSlit(newObst(z, 1.8), S, k);
+  else if (type === 'window') mkWindow(newObst(z, 1.6), S, k);
+  else if (type === 'slot') { mkSlot(newObst(z, 1.6), S); if (!G.slotHint) G.slotHint = 1; }
+  else if (type === 'combo') { const o = newObst(z, 2.2); mkPillars(o, S, 2); mkBeam(o, S); }
+  else if (type === 'spinner') { mkSpinner(newObst(z, 1.3), k); timed = true; }
+  else if (type === 'slider') { mkSlider(newObst(z, 2.2), k); timed = true; }
+  else if (type === 'mines') mkMines(z, S, k);
+  if (timed) G.spawnGap += sp * .45;       // breathing room after a timed obstacle
+  const made = obstacles[obstacles.length - 1]; if (made && made.z === z && !timed) made.safe = S;
+  if (!timed) {
+    if (type !== 'mines' && Math.random() < .6) addRing(z + sp * .5, (prev.x + S.x) / 2, (prev.y + S.y) / 2);
+    G.safe = S;
+  }
+}
+
+function segBox(ax, ay, bx, by, cx, cy, hx, hy) {
+  let t0 = 0, t1 = 1; const dx = bx - ax, dy = by - ay;
+  if (Math.abs(dx) < 1e-9) { if (ax < cx - hx || ax > cx + hx) return false; }
+  else { let a = (cx - hx - ax) / dx, b = (cx + hx - ax) / dx; if (a > b) { const t = a; a = b; b = t; } t0 = Math.max(t0, a); t1 = Math.min(t1, b); if (t0 > t1) return false; }
+  if (Math.abs(dy) < 1e-9) { if (ay < cy - hy || ay > cy + hy) return false; }
+  else { let a = (cy - hy - ay) / dy, b = (cy + hy - ay) / dy; if (a > b) { const t = a; a = b; b = t; } t0 = Math.max(t0, a); t1 = Math.min(t1, b); if (t0 > t1) return false; }
+  return true;
+}
+function collide(o, r) {
+  const dx = ship.x - o.px, dy = ship.y - o.py, c = Math.cos(-o.rot), s = Math.sin(-o.rot);
+  const lx = dx * c - dy * s, ly = dx * s + dy * c, a = ship.roll - o.rot;
+  const wx = Math.cos(a) * SPAN, wy = Math.sin(a) * SPAN;
+  for (const b of o.boxes) if (segBox(lx - wx, ly - wy, lx + wx, ly + wy, b.cx, b.cy, b.hx + r, b.hy + r)) return true;
+  return false;
+}
+function wingDist(px, py) {
+  const wx = Math.cos(ship.roll) * SPAN, wy = Math.sin(ship.roll) * SPAN;
+  const t = clamp(((px - ship.x) * wx + (py - ship.y) * wy) / (SPAN * SPAN), -1, 1);
+  return Math.hypot(px - ship.x - wx * t, py - ship.y - wy * t);
+}
+function clearWorld() {
+  for (const o of obstacles) scene.remove(o.g);
+  for (const m of mines) scene.remove(m.mesh);
+  for (const r of rings) scene.remove(r.mesh);
+  for (const b of bolts) scene.remove(b.mesh);
+  obstacles.length = mines.length = rings.length = bolts.length = 0;
+}
+
+/* ---------------- game state ---------------- */
+const ship = { x: 0, y: 5, vx: 0, vy: 0, roll: 0 };
+const G = { state: 'title', t: 0, dist: 0, speed: 30, score: 0, combo: 0, shield: 3, inv: 0, brake: 1, brakeLock: false,
+            sector: -1, spawnGap: 0, spawnCount: 0, safe: { x: 0, y: 5 }, near: 0, rings: 0, shake: 0, flash: 0, dying: 0,
+            slotHint: 0, lastType: '', fire: 0, boosting: false, braking: false, palT: 0 };
+const pal = { top: new THREE.Color(SECTORS[0].top), fog: new THREE.Color(SECTORS[0].fog), grid: new THREE.Color(SECTORS[0].grid),
+              wall: new THREE.Color(SECTORS[0].wall), obst: new THREE.Color(SECTORS[0].obst), edge: new THREE.Color(SECTORS[0].edge) };
+let palTarget = SECTORS[0];
+
+function applyPalette(t) {
+  for (const key of ['top', 'fog', 'grid', 'wall', 'obst', 'edge']) pal[key].lerp(tmpC.set(palTarget[key]), t);
+  scene.fog.color.copy(pal.fog); groundMat.color.copy(pal.grid); wallMat.color.copy(pal.wall);
+  farMat.color.copy(pal.wall).lerp(pal.fog, .45); obstMat.color.copy(pal.obst); obstEdge.color.copy(pal.edge);
+  const f = '#' + pal.fog.getHexString(), tp = '#' + pal.top.getHexString();
+  $('sky').style.background = `linear-gradient(${tp} 0%, ${f} 46%, ${f} 100%)`;
+}
+function enterSector(k) {
+  G.sector = k; palTarget = SECTORS[k % SECTORS.length]; G.palT = 4;
+  banner(`SECTOR ${k + 1} · ${palTarget.name}`);
+  if (k > 0) {
+    G.score += 250 * k; G.spawnGap += 70; sfx('sector');
+    if (G.shield < MAXSH) { G.shield++; drawPips(); toast('SHIELD +1'); }
+  }
+}
+
+/* ---------------- HUD ---------------- */
+let shownScore = -1, shownMult = '', shownSpd = -1;
+function drawPips() {
+  const p = $('pips'); p.textContent = '';
+  for (let i = 0; i < MAXSH; i++) { const e = document.createElement('i'); if (i < G.shield) e.className = 'on'; p.appendChild(e); }
+}
+function reshow(el, cls) { el.className = cls || ''; void el.offsetWidth; el.classList.add('show'); }
+function banner(s) { const b = $('banner'); b.textContent = s; reshow(b); }
+function toast(s, hint) { const t = $('toast'); t.textContent = s; reshow(t, hint ? 'hint' : ''); }
+function multiplier() { return 1 + Math.min(G.combo, 16) * .25; }
+function hudFrame() {
+  const sc = Math.floor(G.score);
+  if (sc !== shownScore) { shownScore = sc; $('score').textContent = sc.toLocaleString('en-US'); }
+  const m = 'COMBO ×' + multiplier().toFixed(2).replace(/0$/, '');
+  if (m !== shownMult) { shownMult = m; $('mult').textContent = m; }
+  const sp = Math.round(G.speed);
+  if (sp !== shownSpd) { shownSpd = sp; $('spd').textContent = sp + ' m/s'; }
+  $('brakeBar').firstElementChild.style.width = Math.round(G.brake * 100) + '%';
+  $('brakeBar').firstElementChild.style.background = G.brakeLock ? 'var(--red)' : 'var(--amber)';
+}
+
+/* ---------------- input: sticks, keys, tilt ---------------- */
+const isTouch = matchMedia('(pointer:coarse)').matches || 'ontouchstart' in window;
+if (isTouch) document.body.classList.add('touch'); else $('keysNote').hidden = false;
+const SR = 50;
+const stL = { id: null, ox: 0, oy: 0, x: 0, y: 0, el: $('sL') }, stR = { id: null, ox: 0, oy: 0, x: 0, y: 0, el: $('sR') };
+function restSticks() {
+  const w = innerWidth, h = innerHeight, y = h - Math.max(104, h * .17);
+  for (const [s, x] of [[stL, Math.max(88, w * .2)], [stR, w - Math.max(88, w * .2)]]) {
+    if (s.id !== null) continue;
+    s.el.style.left = x + 'px'; s.el.style.top = y + 'px'; s.el.firstElementChild.style.transform = ''; s.el.classList.remove('live');
+  }
+  $('bRoll').style.left = Math.max(88, w * .2) + 'px'; $('bRoll').style.top = y + 'px';
+}
+function dropStick(s) { s.id = null; s.x = s.y = 0; restSticks(); }
+// With tilt steering on, the left half of the screen is one big ROLL button: hold it, or tap for a short roll.
+const rollBtn = { id: null, t0: 0, until: 0, el: $('bRoll') };
+function dropRoll() { rollBtn.id = null; rollBtn.until = 0; rollBtn.el.classList.remove('live'); }
+function dropAll() { dropStick(stL); dropStick(stR); dropRoll(); }
+const touchEl = $('touch');
+touchEl.addEventListener('pointerdown', e => {
+  if (G.state !== 'play') return;
+  e.preventDefault();
+  if (e.pointerType === 'touch') document.body.classList.add('touch');
+  if (tilt.on && e.clientX < innerWidth / 2) {
+    if (rollBtn.id === null) { rollBtn.id = e.pointerId; rollBtn.t0 = performance.now(); rollBtn.until = 0; rollBtn.el.classList.add('live'); try { touchEl.setPointerCapture(e.pointerId); } catch (err) {} }
+    return;
+  }
+  const s = e.clientX < innerWidth / 2 ? stL : stR;
+  if (s.id !== null) return;
+  s.id = e.pointerId; s.ox = e.clientX; s.oy = e.clientY; s.x = s.y = 0;
+  s.el.style.left = s.ox + 'px'; s.el.style.top = s.oy + 'px'; s.el.classList.add('live');
+  try { touchEl.setPointerCapture(e.pointerId); } catch (err) {}
+});
+touchEl.addEventListener('pointermove', e => {
+  const s = e.pointerId === stL.id ? stL : e.pointerId === stR.id ? stR : null;
+  if (!s) return;
+  e.preventDefault();
+  let dx = e.clientX - s.ox, dy = e.clientY - s.oy; const len = Math.hypot(dx, dy);
+  if (len > SR) {                       // the base follows a thumb that drifts
+    const k = (len - SR) / len; s.ox += dx * k; s.oy += dy * k; dx -= dx * k; dy -= dy * k;
+    s.el.style.left = s.ox + 'px'; s.el.style.top = s.oy + 'px';
+  }
+  s.x = dx / SR; s.y = dy / SR;
+  s.el.firstElementChild.style.transform = `translate(${dx}px,${dy}px)`;
+});
+for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) touchEl.addEventListener(ev, e => {
+  if (e.pointerId === stL.id) dropStick(stL); else if (e.pointerId === stR.id) dropStick(stR);
+  else if (e.pointerId === rollBtn.id) {
+    rollBtn.id = null;
+    if (performance.now() - rollBtn.t0 < 280) rollBtn.until = G.t + .85; else rollBtn.el.classList.remove('live');
+  }
+});
+addEventListener('contextmenu', e => e.preventDefault());
+addEventListener('gesturestart', e => e.preventDefault());
+
+const keys = {};
+const KEYMAP = { ArrowLeft: 'l', KeyA: 'l', ArrowRight: 'r', KeyD: 'r', ArrowUp: 'u', KeyW: 'u', ArrowDown: 'd', KeyS: 'd',
+                 KeyQ: 'rl', KeyE: 'rr', ShiftLeft: 'boost', ShiftRight: 'boost', Space: 'brake' };
+addEventListener('keydown', e => {
+  if (KEYMAP[e.code]) { keys[KEYMAP[e.code]] = 1; e.preventDefault(); }
+  if (e.code === 'KeyP' || e.code === 'Escape') { if (G.state === 'play') pause(); else if (G.state === 'paused') resume(); }
+  if (e.code === 'Enter' && (G.state === 'title' || G.state === 'over')) startRun();
+});
+addEventListener('keyup', e => { if (KEYMAP[e.code]) keys[KEYMAP[e.code]] = 0; });
+
+// Tilt: steer with the phone's motion sensors where the browser lets the page read them.
+const NT = window.RiftwingNative || null;        // present when the game runs inside its Android app
+function native(fn, arg) { try { if (NT && NT[fn]) return arg === undefined ? NT[fn]() : NT[fn](arg); } catch (e) {} }
+const tilt = { status: 'unknown', on: false, x: 0, y: 0, lr: 0, fb: 0, lr0: 0, fb0: 0, cal: true, seen: false, native: native('hasTilt') === true };
+if (tilt.native) { tilt.seen = true; tilt.status = 'ok'; }
+function screenAngle() { const a = (screen.orientation && typeof screen.orientation.angle === 'number') ? screen.orientation.angle : (window.orientation || 0); return ((a % 360) + 360) % 360; }
+// lr: degrees the right edge is dipped; fb: degrees the top edge is raised. Both relative to the screen as held.
+function feedTilt(lr, fb) {
+  if (!tilt.seen) { tilt.seen = true; tilt.status = 'ok'; tiltUI(); }
+  if (Math.abs(fb - tilt.fb) > 150) tilt.cal = true;      // the reading wrapped around; take a new centre
+  tilt.lr = lr; tilt.fb = fb;
+  if (tilt.cal) { tilt.lr0 = lr; tilt.fb0 = fb; tilt.cal = false; }
+  const dz = v => Math.abs(v) < .07 ? 0 : v;
+  tilt.x += (dz(clamp((lr - tilt.lr0) / 22, -1, 1)) - tilt.x) * .4;
+  tilt.y += (dz(clamp((fb - tilt.fb0) / 18, -1, 1)) - tilt.y) * .4;
+}
+addEventListener('deviceorientation', e => {
+  if (tilt.native || e.beta == null || e.gamma == null) return;
+  const a = screenAngle();
+  if (a === 90) feedTilt(e.beta, -e.gamma); else if (a === 270) feedTilt(-e.beta, e.gamma);
+  else if (a === 180) feedTilt(-e.gamma, -e.beta); else feedTilt(e.gamma, e.beta);
+});
+function pollNativeTilt() { const r = native('tilt'); if (typeof r !== 'string') return; const v = r.split(','); if (v.length === 2 && isFinite(+v[0]) && isFinite(+v[1])) feedTilt(+v[0], +v[1]); }
+addEventListener('orientationchange', () => { tilt.cal = true; });
+function tiltProbe() {                   // called from the Launch tap, which some browsers require
+  const D = window.DeviceOrientationEvent;
+  if (!D) { tilt.status = 'none'; tiltUI(); return; }
+  if (tilt.seen) return;
+  const blocked = () => { if (!tilt.seen) { tilt.status = 'blocked'; tiltUI(); } };
+  if (typeof D.requestPermission === 'function') {
+    D.requestPermission().then(r => { if (r === 'granted') setTimeout(blocked, 1500); else blocked(); }).catch(blocked);
+  } else setTimeout(blocked, 1500);
+}
+function setTilt(on) {
+  tilt.on = on && tilt.status === 'ok'; if (tilt.on) tilt.cal = true; else tilt.x = tilt.y = 0;
+  dropAll();
+  save.tilt = tilt.on; persist(); tiltUI();
+  if (G.state === 'play') toast(tilt.on ? 'TILT ON · LEFT SIDE IS NOW ROLL' : 'TILT OFF');
+}
+function tiltUI() {
+  const ok = tilt.status === 'ok';
+  if (ok && save.tilt && !tilt.on) { tilt.on = true; tilt.cal = true; }
+  $('bTilt').hidden = !ok; $('pTilt').hidden = !ok; $('pCal').hidden = !(ok && tilt.on);
+  $('bTilt').classList.toggle('on', tilt.on); $('pTilt').classList.toggle('on', tilt.on);
+  $('pTilt').textContent = tilt.on ? 'TILT ON' : 'TILT OFF';
+  document.body.classList.toggle('tilt', tilt.on);
+  const canAsk = window.DeviceOrientationEvent && typeof DeviceOrientationEvent.requestPermission === 'function';
+  const note = ok ? 'Ready. Tap TILT after launch. The left side then becomes a ROLL button.'
+    : tilt.status === 'unknown' ? (canAsk ? 'Checks for motion sensors when you launch.' : 'Looking for motion sensors…')
+    : 'Motion sensors are not reachable in this view, so tilt is off here. The sticks work everywhere.';
+  $('tiltNote').textContent = note;
+  $('pTiltNote').textContent = ok ? '' : 'Tilt steering is unavailable in this view.';
+}
+setTimeout(() => { if (tilt.status === 'unknown' && !(window.DeviceOrientationEvent && typeof DeviceOrientationEvent.requestPermission === 'function')) { tilt.status = window.DeviceOrientationEvent ? 'blocked' : 'none'; tiltUI(); } }, 1600);
+
+const inp = { x: 0, y: 0, boost: false, brake: false, knife: 0 };
+function curve(v) { const a = Math.abs(v); return a < .12 ? 0 : Math.sign(v) * Math.pow((a - .12) / .88, 1.25); }
+function readInput() {
+  let x = curve(clamp(stL.x, -1, 1)) + (keys.r ? 1 : 0) - (keys.l ? 1 : 0);
+  let y = -curve(clamp(stL.y, -1, 1)) + (keys.u ? 1 : 0) - (keys.d ? 1 : 0);
+  if (tilt.on) { if (tilt.native) pollNativeTilt(); x += tilt.x; y += tilt.y; }
+  if (save.invertY) y = -y;
+  inp.x = clamp(x, -1, 1); inp.y = clamp(y, -1, 1);
+  inp.boost = stR.y < -.45 || !!keys.boost; inp.brake = stR.y > .45 || !!keys.brake;
+  if (rollBtn.until && rollBtn.id === null && G.t >= rollBtn.until) dropRoll();
+  const tapRoll = rollBtn.id !== null || G.t < rollBtn.until;
+  inp.knife = stR.x > .5 ? 1 : stR.x < -.5 ? -1 : tapRoll ? 1 : (keys.rr ? 1 : 0) - (keys.rl ? 1 : 0);
+}
+
+/* ---------------- sound (all synthesised) ---------------- */
+let AC = null, master = null, engOsc = null, engGain = null, noiseBuf = null, nextNote = 0, mStep = 0;
+function audioInit() {
+  if (AC) { if (AC.state === 'suspended') AC.resume().catch(() => {}); return; }
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext; AC = new Ctx();
+    master = AC.createGain(); master.gain.value = save.mute ? 0 : .8; master.connect(AC.destination);
+    noiseBuf = AC.createBuffer(1, AC.sampleRate, AC.sampleRate);
+    const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    engOsc = AC.createOscillator(); engOsc.type = 'sawtooth'; engOsc.frequency.value = 60;
+    const f = AC.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 420;
+    engGain = AC.createGain(); engGain.gain.value = 0;
+    engOsc.connect(f); f.connect(engGain); engGain.connect(master); engOsc.start();
+  } catch (e) { AC = null; }
+}
+function tone(type, f0, f1, dur, vol, when) {
+  if (!AC) return; const t = (when || AC.currentTime);
+  const o = AC.createOscillator(), g = AC.createGain(); o.type = type;
+  o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(.0008, t + dur);
+  o.connect(g); g.connect(master); o.start(t); o.stop(t + dur + .03);
+}
+function hiss(f0, f1, dur, vol, q, when) {
+  if (!AC) return; const t = (when || AC.currentTime);
+  const s = AC.createBufferSource(); s.buffer = noiseBuf; s.loop = true;
+  const f = AC.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = q || 1;
+  f.frequency.setValueAtTime(f0, t); f.frequency.exponentialRampToValueAtTime(f1, t + dur);
+  const g = AC.createGain(); g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(.0008, t + dur);
+  s.connect(f); f.connect(g); g.connect(master); s.start(t); s.stop(t + dur + .03);
+}
+function sfx(n) {
+  if (!AC) return; const t = AC.currentTime;
+  if (n === 'ring') { tone('sine', 880, 880, .09, .16, t); tone('sine', 1320, 1320, .16, .16, t + .07); }
+  else if (n === 'near') hiss(700, 2600, .28, .22, 1.4);
+  else if (n === 'hit') { hiss(900, 120, .45, .6, .7); tone('sawtooth', 140, 38, .4, .3); }
+  else if (n === 'boom') { hiss(1200, 60, 1.1, .8, .5); tone('sawtooth', 110, 24, .9, .4); }
+  else if (n === 'zap') tone('square', 980, 320, .08, .05);
+  else if (n === 'pop') { hiss(1800, 300, .22, .3, .8); tone('triangle', 520, 130, .18, .15); }
+  else if (n === 'sector') [392, 523.25, 659.25, 783.99].forEach((f, i) => tone('triangle', f, f, .22, .14, t + i * .09));
+  else if (n === 'go') { tone('triangle', 330, 660, .25, .16); hiss(300, 2400, .5, .16, 1); }
+}
+const BASS = [55, 55, 65.41, 55, 43.65, 43.65, 49, 49], LEAD = [440, 523.25, 659.25, 783.99, 880, 659.25, 523.25, 587.33];
+function music() {
+  if (!AC || AC.state !== 'running') return;
+  const step = 60 / (112 + 7 * Math.min(6, Math.max(0, G.sector))) / 2;
+  if (nextNote < AC.currentTime) nextNote = AC.currentTime + .05;
+  while (nextNote < AC.currentTime + .14) {
+    const s = mStep++, root = BASS[(s >> 1) % 8];
+    tone('sawtooth', root * (s % 2 ? 2 : 1), root * (s % 2 ? 2 : 1), step * .9, .075, nextNote);
+    if (s % 2) hiss(7000, 7000, .04, .05, 2, nextNote);
+    if (s % 8 === 0) tone('sine', 120, 40, .16, .22, nextNote);
+    if ((s >> 4) % 2 && s % 2 === 0) { const f = LEAD[(s * 3 + (s >> 3)) % 8]; tone('triangle', f, f, step * 1.6, .035, nextNote); }
+    nextNote += step;
+  }
+}
+function setMute(m) { save.mute = m; persist(); if (master) master.gain.value = m ? 0 : .8; $('pSnd').textContent = m ? 'SOUND OFF' : 'SOUND ON'; $('pSnd').classList.toggle('on', !m); }
+
+/* ---------------- run control ---------------- */
+function show(id) { for (const k of ['title', 'pause', 'over']) $(k).hidden = k !== id; }
+function startRun() {
+  audioInit(); tiltProbe(); clearWorld();
+  Object.assign(G, { state: 'play', t: 0, dist: 0, speed: 30, score: 0, combo: 0, shield: 3, inv: 0, brake: 1, brakeLock: false,
+    sector: -1, spawnCount: 0, safe: { x: 0, y: 5 }, near: 0, rings: 0, shake: 0, flash: 0, dying: 0, slotHint: 0, lastType: '', fire: 0 });
+  Object.assign(ship, { x: 0, y: 5, vx: 0, vy: 0, roll: 0 });
+  shipMesh.visible = true; reticle.visible = true; tilt.cal = true;
+  enterSector(0);
+  let z = -170; while (z > SPAWN_Z) { spawn(z); z -= spacing(); }
+  G.spawnGap = SPAWN_Z - z;
+  drawPips(); show(null); $('hud').hidden = false; document.body.classList.add('play'); restSticks();
+  dropRoll(); native('lockRotation', true);
+  sfx('go'); toast(tilt.on ? 'TILT TO STEER · LEFT SIDE ROLLS' : isTouch ? 'LEFT THUMB STEERS' : 'ARROWS OR WASD STEER');
+}
+function pause() {
+  if (G.state !== 'play') return;
+  G.state = 'paused'; dropAll(); show('pause'); document.body.classList.remove('play'); native('lockRotation', false);
+  if (engGain) engGain.gain.value = 0;
+}
+function resume() { if (G.state !== 'paused') return; G.state = 'play'; show(null); document.body.classList.add('play'); tilt.cal = true; audioInit(); native('lockRotation', true); }
+function toTitle() {
+  G.state = 'title'; clearWorld(); show('title'); $('hud').hidden = true; document.body.classList.remove('play'); native('lockRotation', false);
+  shipMesh.visible = true; reticle.visible = false; ship.roll = 0; $('bestT').textContent = save.best.toLocaleString('en-US');
+  if (engGain) engGain.gain.value = 0;
+}
+function damage() {
+  G.shield--; G.inv = 1.6; G.combo = 0; G.shake = 1; G.flash = .5; G.speed *= .6; drawPips();
+  burst(ship.x, ship.y, 0, 36, 0xffa040, 14);
+  if (G.shield <= 0) { G.state = 'dying'; G.dying = 1.4; shipMesh.visible = false; reticle.visible = false; burst(ship.x, ship.y, 0, 140, 0xff7a3d, 26); burst(ship.x, ship.y, 0, 60, 0x9ff7ff, 16); sfx('boom'); dropAll(); }
+  else { sfx('hit'); toast('SHIELD HIT'); }
+}
+function gameOver() {
+  G.state = 'over'; document.body.classList.remove('play'); $('hud').hidden = true; native('lockRotation', false);
+  const sc = Math.floor(G.score), best = sc > save.best;
+  if (best) { save.best = sc; persist(); }
+  $('finalScore').textContent = sc.toLocaleString('en-US'); $('newBest').hidden = !best;
+  $('overKick').textContent = `SHIP LOST · SECTOR ${G.sector + 1}`;
+  $('stDist').textContent = Math.floor(G.dist).toLocaleString('en-US'); $('stNear').textContent = G.near; $('stRing').textContent = G.rings;
+  show('over'); if (engGain) engGain.gain.value = 0;
+}
+
+/* ---------------- simulation ---------------- */
+function scrollWorld(move, dt) {
+  groundTex.offset.y = (groundTex.offset.y + move / 5) % 1;
+  for (const m of scenery) { m.position.z += move; if (m.position.z > 34) { m.position.z -= m.userData.loop; dressWall(m); } }
+  const len = clamp(G.speed * .05, .6, 9);
+  for (let i = 0; i < STREAKS; i++) {
+    const s = streakSeed[i]; s.z += move * 1.15; if (s.z > 14) { s.z -= 320; s.x = rand(-26, 26); s.y = rand(.5, 20); }
+    const j = i * 6; streakPos[j] = streakPos[j + 3] = s.x; streakPos[j + 1] = streakPos[j + 4] = s.y; streakPos[j + 2] = s.z; streakPos[j + 5] = s.z - len;
+  }
+  streakGeo.attributes.position.needsUpdate = true;
+  streakMat.opacity = clamp((G.speed - 30) / 260, .06, .5);
+  if (G.palT > 0) { G.palT -= dt; applyPalette(Math.min(1, dt * 1.6)); }
+}
+function placeShip(dt) {
+  rig.position.set(ship.x, ship.y, 0);
+  shipMesh.rotation.set(ship.vy / MAXVY * .32, 0, ship.roll - ship.vx / MAXVX * .5);
+  shadow.position.x = ship.x; const sh = clamp(1.25 - ship.y * .06, .5, 1.2); shadow.scale.set(sh, sh, 1);
+  shadow.material.opacity = clamp(.5 - ship.y * .03, .12, .5); shadow.visible = shipMesh.visible;
+  const pulse = (G.boosting ? 1.7 : G.braking ? .6 : 1.0) + Math.sin(G.t * 40) * .1; engine.scale.set(pulse, pulse, 1);
+  const sx = (Math.random() - .5) * G.shake * .7, sy = (Math.random() - .5) * G.shake * .7;
+  camera.position.set(ship.x * .72 + sx, ship.y * .8 + 2.4 + sy, 9.5);
+  camera.lookAt(ship.x * .86, ship.y * .9 + .3, -40);
+  camera.rotation.z += -ship.vx / MAXVX * .07;
+  const want = baseFov + (G.boosting ? 9 : 0) - (G.braking ? 4 : 0);
+  if (Math.abs(camera.fov - want) > .05) { camera.fov += (want - camera.fov) * Math.min(1, dt * 4); camera.updateProjectionMatrix(); }
+}
+function update(dt) {
+  G.t += dt; readInput();
+  const dying = G.state === 'dying';
+  // speed, boost, brake
+  if (G.brake <= 0) G.brakeLock = true; if (G.brakeLock && G.brake > .3) G.brakeLock = false;
+  G.braking = !dying && inp.brake && !G.brakeLock;
+  G.boosting = !dying && inp.boost && !G.braking;
+  G.brake = clamp(G.brake + (G.braking ? -.45 : .2) * dt, 0, 1);
+  const want = dying ? 12 : baseSpeed() * (G.braking ? .55 : G.boosting ? 1.5 : 1);
+  G.speed += (want - G.speed) * Math.min(1, dt * (dying ? 1.5 : 2.6));
+  const move = G.speed * dt;
+
+  if (!dying) {
+    G.dist += move; G.score += move * .1 * multiplier() * (G.boosting ? 2 : 1);
+    const k = Math.floor(G.dist / SECLEN); if (k !== G.sector) enterSector(k);
+    ship.vx += (inp.x * MAXVX - ship.vx) * Math.min(1, dt * 10);
+    ship.vy += (inp.y * MAXVY - ship.vy) * Math.min(1, dt * 10);
+    ship.x += ship.vx * dt; ship.y += ship.vy * dt;
+    if (ship.x < -BX) { ship.x = -BX; ship.vx = 0; } else if (ship.x > BX) { ship.x = BX; ship.vx = 0; }
+    if (ship.y < Y0) { ship.y = Y0; ship.vy = 0; } else if (ship.y > Y1) { ship.y = Y1; ship.vy = 0; }
+    ship.roll += (-inp.knife * Math.PI / 2 - ship.roll) * Math.min(1, dt * 13);
+    if (G.inv > 0) { G.inv -= dt; shipMesh.visible = G.inv <= 0 || Math.floor(G.inv * 14) % 2 === 0; }
+    G.spawnGap -= move; while (G.spawnGap <= 0) { spawn(SPAWN_Z); G.spawnGap += spacing(); }
+    // engine trail
+    const c = Math.cos(ship.roll), s = Math.sin(ship.roll);
+    puff(ship.x + rand(-.1, .1), ship.y + .05, 1.5, rand(-1, 1), rand(-1, 1), G.speed * .35, .17, G.boosting ? 0xcc7a30 : 0x2f86a8);
+    if (G.boosting) for (const w of [-1, 1]) puff(ship.x + c * SPAN * w, ship.y + s * SPAN * w, .9, 0, 0, G.speed * .5, .22, 0x9aa4b0);
+  } else {
+    G.dying -= dt; if (G.dying <= 0) { gameOver(); return; }
+  }
+  G.shake = Math.max(0, G.shake - dt * 2.4);
+  if (G.flash > 0) { G.flash = Math.max(0, G.flash - dt * 1.6); $('flash').style.opacity = G.flash; }
+
+  // obstacles
+  for (let i = obstacles.length - 1; i >= 0; i--) {
+    const o = obstacles[i], zp = o.z; o.z += move; o.g.position.z = o.z;
+    if (o.spin) { o.rot += o.spin * dt; o.g.rotation.z = o.rot; }
+    if (o.slide) {
+      const s = Math.sin(o.ph + o.f * G.t);
+      if (o.slide === 'x') { o.px = o.amp * s; o.g.position.x = o.px; } else { o.py = o.py0 + o.amp * s; o.g.position.y = o.py; }
+    }
+    if (o.slot && G.slotHint === 1 && o.z > -230) { G.slotHint = 2; toast(tilt.on ? 'MAGENTA SLOT · TAP ROLL TO TURN ON EDGE' : isTouch ? 'MAGENTA SLOT · HOLD RIGHT STICK SIDEWAYS TO ROLL' : 'MAGENTA SLOT · HOLD Q OR E TO ROLL', true); }
+    if (!dying && o.z + o.hd > -1.3 && zp - o.hd < 1.3) {
+      if (collide(o, RAD)) { o.hit = true; if (G.inv <= 0) damage(); }
+      else if (!o.near && collide(o, RAD + .85)) o.near = true;
+    }
+    if (!o.passed && o.z - o.hd > 1.3) {
+      o.passed = true;
+      if (!o.hit && !dying) {
+        if (o.near) { G.combo++; G.near++; G.score += 25 * multiplier(); sfx('near'); toast('CLOSE CALL +' + Math.round(25 * multiplier())); }
+        else G.score += 5;
+      }
+    }
+    if (o.z > KILL_Z) { scene.remove(o.g); obstacles.splice(i, 1); }
+  }
+  // mines and the auto-blaster
+  let target = null;
+  for (let i = mines.length - 1; i >= 0; i--) {
+    const m = mines[i]; m.z += move; m.y = m.y0 + Math.sin(G.t * 2 + m.ph) * .35;
+    m.mesh.position.set(m.x, m.y, m.z); m.mesh.rotation.x += dt * 1.5; m.mesh.rotation.y += dt * 2;
+    if (m.alive && !dying) {
+      if (Math.abs(m.z) < 1.9 && wingDist(m.x, m.y) < m.r + RAD) {
+        m.alive = false; m.mesh.visible = false; burst(m.x, m.y, m.z, 30, 0xff4d5e, 14); if (G.inv <= 0) damage();
+      } else if (m.z < -8 && m.z > -150 && Math.abs(m.x - ship.x) < 1.7 && Math.abs(m.y - ship.y) < 1.7 && (!target || m.z > target.z)) target = m;
+    }
+    if (m.z > KILL_Z) { scene.remove(m.mesh); mines.splice(i, 1); }
+  }
+  G.fire -= dt;
+  reticle.material.color.setHex(target ? 0xffc857 : 0x6ff3ff);
+  if (target && G.fire <= 0 && !dying) {
+    G.fire = .16; const mesh = new THREE.Mesh(boltGeo, boltMat); mesh.position.set(ship.x, ship.y, -2.5); scene.add(mesh);
+    bolts.push({ x: ship.x, y: ship.y, z: -2.5, t: target, mesh }); sfx('zap');
+  }
+  for (let i = bolts.length - 1; i >= 0; i--) {
+    const b = bolts[i]; b.z -= 420 * dt; let dead = b.z < -220;
+    if (b.t.alive) {
+      const f = Math.min(1, dt * 14); b.x += (b.t.x - b.x) * f; b.y += (b.t.y - b.y) * f;
+      if (b.z <= b.t.z + 2) {
+        b.t.alive = false; b.t.mesh.visible = false; dead = true; burst(b.t.x, b.t.y, b.t.z, 34, 0xff7a6a, 16);
+        G.score += 40 * multiplier(); sfx('pop');
+      }
+    }
+    b.mesh.position.set(b.x, b.y, b.z);
+    if (dead) { scene.remove(b.mesh); bolts.splice(i, 1); }
+  }
+  // rings
+  for (let i = rings.length - 1; i >= 0; i--) {
+    const r = rings[i], zp = r.z; r.z += move; r.mesh.position.z = r.z; r.mesh.rotation.z += dt * 1.2;
+    if (!dying && zp < 0 && r.z >= 0 && Math.hypot(ship.x - r.x, ship.y - r.y) < 1.85) {
+      G.combo++; G.rings++; G.score += 100 * multiplier(); sfx('ring'); burst(r.x, r.y, 0, 22, 0xffe066, 9);
+      toast('RING +' + Math.round(100 * multiplier())); scene.remove(r.mesh); rings.splice(i, 1); continue;
+    }
+    if (r.z > KILL_Z) { scene.remove(r.mesh); rings.splice(i, 1); }
+  }
+  scrollWorld(move, dt); stepParticles(dt); placeShip(dt); hudFrame();
+  if (engOsc) { engOsc.frequency.value = 42 + G.speed * .55; engGain.gain.value = dying ? 0 : .05 + (G.boosting ? .03 : 0); }
+  if (!dying) music();
+}
+function idle(dt) {                      // title screen: drift down the canyon
+  G.t += dt; G.speed = 34; G.boosting = G.braking = false;
+  ship.x = Math.sin(G.t * .5) * 3.2; ship.y = 5 + Math.sin(G.t * .8) * 1.3;
+  ship.vx = Math.cos(G.t * .5) * 3.2 * .5 * 3; ship.vy = Math.cos(G.t * .8) * 1.3 * .8 * 3;
+  puff(ship.x, ship.y + .05, 1.5, rand(-1, 1), rand(-1, 1), 12, .17, 0x2f86a8);
+  scrollWorld(G.speed * dt, dt); stepParticles(dt); placeShip(dt);
+}
+
+/* ---------------- layout and loop ---------------- */
+let baseFov = 60;
+function resize() {
+  const w = innerWidth, h = innerHeight; renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  baseFov = w >= h ? 58 : clamp(2 * Math.atan(Math.tan(29 * Math.PI / 180) / camera.aspect) * 180 / Math.PI, 58, 92);
+  camera.fov = baseFov; camera.updateProjectionMatrix(); restSticks();
+}
+addEventListener('resize', resize); resize();
+document.addEventListener('visibilitychange', () => { if (document.hidden) { pause(); if (AC) AC.suspend().catch(() => {}); } });
+
+let last = 0, looping = true;
+function frame(t) {
+  if (!looping) return;
+  const dt = Math.min(.05, (t - last) / 1000 || 0); last = t;
+  if (G.state === 'play' || G.state === 'dying') update(dt); else if (G.state !== 'paused') idle(dt);
+  renderer.render(scene, camera); requestAnimationFrame(frame);
+}
+
+/* ---------------- buttons ---------------- */
+$('bStart').onclick = startRun; $('bRetry').onclick = startRun; $('bHome').onclick = toTitle;
+$('bPause').onclick = pause; $('bResume').onclick = resume; $('pQuit').onclick = toTitle;
+$('bTilt').onclick = () => setTilt(!tilt.on); $('pTilt').onclick = () => setTilt(!tilt.on);
+$('pCal').onclick = () => { tilt.cal = true; $('pCal').textContent = 'CENTERED'; setTimeout(() => $('pCal').textContent = 'RECENTER TILT', 900); };
+$('pInv').onclick = () => { save.invertY = !save.invertY; persist(); invUI(); };
+$('pSnd').onclick = () => setMute(!save.mute);
+function invUI() { $('pInv').textContent = save.invertY ? 'INVERT Y ON' : 'INVERT Y OFF'; $('pInv').classList.toggle('on', save.invertY); }
+
+function boot(d) {
+  if (d && typeof d.best === 'number') { for (const k of ['best', 'invertY', 'mute', 'tilt']) if (k in d) save[k] = d[k]; }
+  invUI(); setMute(save.mute); tiltUI(); applyPalette(1); reticle.visible = false;
+  $('bestT').textContent = save.best.toLocaleString('en-US');
+  requestAnimationFrame(frame);
+}
+const hot = window.claude && window.claude.hot;
+if (hot && hot.snapshot) hot.snapshot(() => ({ best: save.best, invertY: save.invertY, mute: save.mute, tilt: save.tilt }));
+if (hot && hot.ready) hot.ready(boot); else boot((hot && hot.data) || {});
+
+// the Android app's back button: pause a run, leave a menu, and only then close the app
+window.riftwingBack = () => { if (G.state === 'play') { pause(); return true; } if (G.state === 'paused' || G.state === 'over') { toTitle(); return true; } return false; };
+window.riftwingPause = pause;
+// small handle for checking the game frame by frame
+window.__riftwing = { G, ship, tilt, obstacles, mines, rings, start: startRun,
+  stop() { looping = false; }, step(dt, n) { for (let i = 0; i < (n || 1); i++) { if (G.state === 'play' || G.state === 'dying') update(dt); else idle(dt); } renderer.render(scene, camera); } };
+})();
+</script>
+</body>
+</html>

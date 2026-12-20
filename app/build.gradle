@@ -1,0 +1,55 @@
+plugins {
+    id 'com.android.application'
+}
+
+// Each GitHub Actions run gets a higher build number, so a newer APK can install over an older one.
+def buildNumber = (System.getenv('GITHUB_RUN_NUMBER') ?: '1') as Integer
+// The repository's signing key, unlocked by the workflow with a password kept in the repository's secrets (see README).
+def keystorePath = System.getenv('RIFTWING_KEYSTORE')
+
+android {
+    namespace 'app.riftwing'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'app.riftwing'
+        minSdk 24
+        targetSdk 34
+        versionCode buildNumber
+        versionName "1.0.${buildNumber}"
+        // Without the signing key the build is a separate "preview" app, so it never blocks
+        // or replaces the properly signed one on a phone.
+        if (!keystorePath) {
+            applicationIdSuffix '.preview'
+        }
+        manifestPlaceholders = [appLabel: keystorePath ? 'Riftwing' : 'Riftwing preview']
+    }
+
+    signingConfigs {
+        release {
+            if (keystorePath) {
+                storeFile file(keystorePath)
+                storePassword System.getenv('RIFTWING_KEYSTORE_PASSWORD')
+                keyAlias 'riftwing'
+                keyPassword System.getenv('RIFTWING_KEYSTORE_PASSWORD')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig keystorePath ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
+    }
+
+    lint {
+        checkReleaseBuilds false
+        abortOnError false
+    }
+}
